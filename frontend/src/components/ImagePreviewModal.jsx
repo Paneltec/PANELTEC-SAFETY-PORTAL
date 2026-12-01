@@ -11,6 +11,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
+import AuthedImage from './AuthedImage';
 
 export default function ImagePreviewModal({ url, file, alt, onClose }) {
   // Build a stable object URL for staged Files; revoke on unmount.
@@ -49,8 +50,8 @@ export default function ImagePreviewModal({ url, file, alt, onClose }) {
           <X size={16} />
         </button>
         {src ? (
-          <img
-            src={src}
+          <AuthedImage
+            rawSrc={src}
             alt={alt || 'Image preview'}
             onLoad={() => setLoaded(true)}
             data-testid="image-preview-img"

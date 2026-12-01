@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import re
 from urllib.parse import unquote, urlsplit
 
 
@@ -43,6 +44,11 @@ async def hydrate_pdf_images(payload):
     from uploads_storage import read_upload
 
     cache: dict[str, str] = {}
+    form_submission_id = (
+        payload.get("id")
+        if isinstance(payload, dict) and isinstance(payload.get("fields"), list)
+        else None
+    )
     photo_keys = {
         "photo", "photos", "photo_url", "photo_urls", "evidence_photos",
         "image", "image_url",
@@ -78,6 +84,28 @@ async def hydrate_pdf_images(payload):
                         hydrated[key] = await _hydrate(item, _attachment_is_image(item))
                 else:
                     hydrated[key] = await _hydrate(item, child_is_image)
+
+            stored_name = value.get("stored_name")
+            if (
+                photo_field
+                and isinstance(form_submission_id, str)
+                and re.fullmatch(r"[A-Za-z0-9._-]+", form_submission_id)
+                and form_submission_id not in {".", ".."}
+                and ".." not in form_submission_id
+                and isinstance(stored_name, str)
+                and re.fullmatch(r"[A-Za-z0-9._-]+", stored_name)
+                and ".." not in stored_name
+                and mimetypes.guess_type(stored_name)[0] in _IMAGE_MIMES
+                and not any(
+                    isinstance(hydrated.get(key), str)
+                    and hydrated[key].startswith("data:image/")
+                    for key in ("data_url", "file_url", "url")
+                )
+            ):
+                derived_url = f"/api/files/form_photos/{form_submission_id}/{stored_name}"
+                derived_data = await _hydrate(derived_url, assume_image=True)
+                if isinstance(derived_data, str) and derived_data.startswith("data:image/"):
+                    hydrated["data_url"] = derived_data
             return hydrated
         if isinstance(value, list):
             return [await _hydrate(item, assume_image) for item in value]

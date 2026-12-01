@@ -181,14 +181,14 @@ export async function submitForm(
 export async function uploadFormPhotos(
   submissionId: string,
   fieldId: string,
-  photoDataUrls: string[],
+  photoUris: string[],
 ): Promise<void> {
   const headers = await authHeaders();
-  // Convert data URLs to blobs for FormData
+  // Convert captured file or data URIs to blobs for FormData.
   const formData = new FormData();
   formData.append('field_id', fieldId);
-  for (let i = 0; i < photoDataUrls.length; i++) {
-    const resp = await fetch(photoDataUrls[i]);
+  for (let i = 0; i < photoUris.length; i++) {
+    const resp = await fetch(photoUris[i]);
     const blob = await resp.blob();
     formData.append('files', blob, `photo_${i}.jpg`);
   }
