@@ -68,10 +68,20 @@ function _readStatus(value) {
   return null;
 }
 
-function _readPersistedPhotos(value) {
+function _photoSource(photo, submissionId) {
+  const existingUrl = photo?.file_url || photo?.url || photo?.photo_url;
+  if (typeof existingUrl === 'string' && existingUrl.trim()) return existingUrl;
+  if (typeof photo?.stored_name !== 'string' || !photo.stored_name.trim() || !submissionId) return null;
+  return `/api/files/form_photos/${encodeURIComponent(submissionId)}/${encodeURIComponent(photo.stored_name)}`;
+}
+
+function _readPersistedPhotos(value, submissionId) {
   if (!value || typeof value !== 'object') return [];
   const arr = Array.isArray(value.photos) ? value.photos : [];
-  return arr.filter((p) => p && (p.file_url || p.stored_name));
+  return arr
+    .filter((p) => p && typeof p === 'object')
+    .map((photo) => ({ ...photo, src: _photoSource(photo, submissionId) }))
+    .filter((photo) => photo.src);
 }
 
 export default function ComplianceQuestion({
@@ -80,6 +90,7 @@ export default function ComplianceQuestion({
   onChange,
   readOnly = false,
   questionNumber = null,
+  submissionId = null,
   stagedPhotos = [],
   onStagePhotos = null,
   onUnstagePhoto = null,
@@ -93,7 +104,7 @@ export default function ComplianceQuestion({
   const label = field?.label || 'Untitled';
   const prefix = questionNumber != null ? `${questionNumber}. ` : '';
 
-  const persistedPhotos = _readPersistedPhotos(value);
+  const persistedPhotos = _readPersistedPhotos(value, submissionId);
   const canStage = !readOnly && typeof onStagePhotos === 'function';
 
   // v58.13.132ii — Per-question notes. Local mirror commits on blur so
@@ -272,12 +283,12 @@ export default function ComplianceQuestion({
             <button
               key={`p-${p.stored_name || p.id || i}`}
               type="button"
-              onClick={() => setPreview({ url: p.file_url })}
+              onClick={() => setPreview({ url: p.src })}
               data-testid={`compliance-photo-thumb-${field?.id || 'unknown'}-${i}`}
               className="relative aspect-square rounded-lg overflow-hidden border border-slate-200 bg-slate-50 hover:border-brand-blue"
             >
               <AuthedImage
-                rawSrc={p.file_url}
+                rawSrc={p.src}
                 alt={p.filename || 'photo'}
                 className="w-full h-full object-cover"
                 loading="lazy"
