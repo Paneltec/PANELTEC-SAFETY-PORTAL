@@ -4,6 +4,7 @@
  * .132js — 401 detection: throws SessionExpiredError on expired JWT.
  */
 import axios from 'axios';
+import { Platform } from 'react-native';
 import { getStoredJwt } from './auth';
 
 const API = process.env.EXPO_PUBLIC_BACKEND_URL;
@@ -184,18 +185,56 @@ export async function uploadFormPhotos(
   photoUris: string[],
 ): Promise<void> {
   const headers = await authHeaders();
-  // Convert captured file or data URIs to blobs for FormData.
   const formData = new FormData();
   formData.append('field_id', fieldId);
+  const imageTypes: Record<string, string> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    heic: 'image/heic',
+    heif: 'image/heif',
+    avif: 'image/avif',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+  };
+  const imageExtensions: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/heic': 'heic',
+    'image/heif': 'heif',
+    'image/avif': 'avif',
+    'image/gif': 'gif',
+    'image/bmp': 'bmp',
+  };
   for (let i = 0; i < photoUris.length; i++) {
-    const resp = await fetch(photoUris[i]);
-    const blob = await resp.blob();
-    formData.append('files', blob, `photo_${i}.jpg`);
+    const photoUri = photoUris[i];
+    const uriPath = photoUri.split(/[?#]/, 1)[0].toLowerCase();
+    const extension = uriPath.match(/\.([a-z0-9]+)$/)?.[1];
+    const mimeType = extension ? imageTypes[extension] : undefined;
+    const filename = `photo_${i}.${mimeType && extension ? extension : 'jpg'}`;
+    const uploadMimeType = mimeType || 'image/jpeg';
+
+    if (Platform.OS === 'web') {
+      const response = await fetch(photoUri);
+      const blob = await response.blob();
+      const blobMimeType = blob.type.toLowerCase().split(';')[0];
+      const resolvedMimeType = mimeType || (imageExtensions[blobMimeType] ? blobMimeType : undefined);
+      const safeExtension = (mimeType && extension) || imageExtensions[resolvedMimeType || ''] || 'jpg';
+      formData.append('files', blob, `photo_${i}.${safeExtension}`);
+    } else {
+      formData.append('files', {
+        uri: photoUri,
+        name: filename,
+        type: uploadMimeType,
+      } as unknown as Blob);
+    }
   }
   await axios.post(
     `${API}/api/forms/submissions/${submissionId}/photos`,
     formData,
-    { headers: { ...headers, 'Content-Type': 'multipart/form-data' } },
+    { headers },
   );
 }
 
