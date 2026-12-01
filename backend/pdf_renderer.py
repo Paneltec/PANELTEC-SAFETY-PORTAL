@@ -531,9 +531,8 @@ def render_pre_start_pdf(ps: dict) -> bytes:
         story += P.section_label('Notes')
         story += P.description(ps['notes'])
     photo_refs = _record_photo_refs(ps)
-    if photo_refs:
-        story += P.section_label('Evidence photos')
-        story += P.photos_section(photo_refs)
+    story += P.section_label('Evidence photos')
+    story += P.photos_section(photo_refs)
     story += P.section_label('Signatures')
     story += [P.signatures_section(['Crew lead', 'Site supervisor'])]
     doc.build(story)
@@ -990,9 +989,8 @@ def render_hazard_pdf(h: dict) -> bytes:
             f"<i>{str(h['ai_analysis']).replace('<', '&lt;')}</i>", P.BODY_MUTED)]
     # Image attachments are embedded inline; retain ordinary file attachments.
     photo_refs = _record_photo_refs(h)
-    if photo_refs:
-        story += P.section_label('Evidence photos')
-        story += P.photos_section(photo_refs)
+    story += P.section_label('Evidence photos')
+    story += P.photos_section(photo_refs)
     other_atts = [
         a for a in (h.get('attachments') or [])
         if not _is_image_ref(a)
