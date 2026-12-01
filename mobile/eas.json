@@ -59,12 +59,16 @@
         "buildType": "app-bundle",
         "resourceClass": "large"
       },
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.0"
+      },
       "environment": "production"
     },
     "testflight": {
       "distribution": "store",
       "channel": "production",
       "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.0",
         "resourceClass": "m-medium"
       },
       "env": {
@@ -81,6 +85,7 @@
       "environment": "preview",
       "channel": "iphone-readiness",
       "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.0",
         "resourceClass": "m-medium"
       },
       "env": {

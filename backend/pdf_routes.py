@@ -204,6 +204,8 @@ def _build(resource: str, path_prefix: str):
             _doc_query(resource, record_id, user), {"_id": 0})
         if not doc:
             raise HTTPException(404, "Record not found")
+        from pdf_image_hydration import hydrate_pdf_images
+        doc = await hydrate_pdf_images(doc)
         # Phase 4.x — SWMS endpoint honours ?layout=civil|original. Other
         # renderers don't accept kwargs.
         if resource == "swms":

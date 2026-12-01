@@ -1809,6 +1809,8 @@ async def render_submission_pdf(
     )
     if not sub:
         raise HTTPException(404, "Submission not found")
+    from pdf_image_hydration import hydrate_pdf_images
+    sub = await hydrate_pdf_images(sub)
     template = await db.form_templates.find_one(
         {"id": sub["template_id"], "org_id": user["org_id"]}, {"_id": 0},
     )
