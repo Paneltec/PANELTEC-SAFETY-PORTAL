@@ -2453,17 +2453,25 @@ export function SubmissionViewModal({ submissionId, onClose }) {
   const renderValue = (f) => {
     const v = f.value;
     if (f.type === 'photo') {
-      if (!Array.isArray(v) || v.length === 0) return <span className="text-slate-400 italic text-sm">No photos.</span>;
+      const photoValues = Array.isArray(v) ? v : typeof v === 'string' && v.trim() ? [v] : [];
+      const photos = photoValues.map((photo) => ({
+        url: typeof photo === 'string'
+          ? photo.trim()
+          : [photo?.file_url, photo?.url, photo?.src]
+            .find((url) => typeof url === 'string' && url.trim())?.trim(),
+        filename: typeof photo === 'object' && photo ? photo.filename : undefined,
+      })).filter((photo) => typeof photo.url === 'string' && photo.url.trim());
+      if (photos.length === 0) return <span className="text-slate-400 italic text-sm">No photos.</span>;
       return (
         <div className="grid grid-cols-3 gap-2">
-          {v.map((p, i) => (
+          {photos.map((photo, i) => (
             <button key={i} type="button"
-              onClick={() => openAuthedFile(p.file_url, p.filename || 'photo.jpg')}
+              onClick={() => openAuthedFile(photo.url, photo.filename || 'photo.jpg')}
               className="aspect-square rounded-lg overflow-hidden border border-slate-200 hover:opacity-90"
               data-testid={`form-photo-open-${i}`}
-              title={`Open ${p.filename || 'photo'} in a new tab`}>
-              <AuthedImage rawSrc={p.file_url}
-                alt={p.filename} className="w-full h-full object-cover" loading="lazy" />
+              title={`Open ${photo.filename || 'photo'} in a new tab`}>
+              <AuthedImage rawSrc={photo.url}
+                alt={photo.filename || 'photo'} className="w-full h-full object-cover" loading="lazy" />
             </button>
           ))}
         </div>

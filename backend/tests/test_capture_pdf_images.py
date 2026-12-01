@@ -179,6 +179,30 @@ def test_mobile_form_runner_uploads_captured_photos_after_submission_creation():
     assert create_submission < upload_photos < clear_draft < navigate_to_submitted
 
 
+def test_mobile_form_photo_upload_uses_native_multipart_files_and_runtime_boundary():
+    forms_service = (ROOT / "mobile" / "src" / "services" / "forms.ts").read_text(encoding="utf-8")
+    upload_helper = forms_service[forms_service.index("export async function uploadFormPhotos"):]
+
+    assert "Platform.OS === 'web'" in upload_helper
+    assert "uri: photoUri" in upload_helper
+    assert "name: filename" in upload_helper
+    assert "type: uploadMimeType" in upload_helper
+    assert "const uploadMimeType = mimeType || 'image/jpeg'" in upload_helper
+    assert "'Content-Type': 'multipart/form-data'" not in upload_helper
+
+
+def test_admin_form_submission_viewer_renders_legacy_photo_url_shapes():
+    viewer = (FRONTEND / "src" / "pages" / "Forms.jsx").read_text(encoding="utf-8")
+    submission_view = viewer[viewer.index("export function SubmissionViewModal"):]
+
+    assert "typeof photo === 'string'" in submission_view
+    assert "photo?.file_url" in submission_view
+    assert "photo?.url" in submission_view
+    assert "photo?.src" in submission_view
+    assert "openAuthedFile(photo.url" in submission_view
+    assert "<AuthedImage rawSrc={photo.url}" in submission_view
+
+
 def test_submission_viewer_uses_authenticated_photo_and_lightbox_urls():
     viewer = (FRONTEND / "src" / "components" / "SubmissionViewer.jsx").read_text(encoding="utf-8")
     authed_image = (FRONTEND / "src" / "components" / "AuthedImage.jsx").read_text(encoding="utf-8")
