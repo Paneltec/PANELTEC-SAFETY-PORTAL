@@ -2469,6 +2469,9 @@ export function SubmissionViewModal({ submissionId, onClose }) {
         </div>
       );
     }
+    if (f.type === 'compliance') {
+      return <ComplianceQuestion field={f} value={v} readOnly submissionId={submissionId} />;
+    }
     if (f.type === 'signature') {
       if (!v) return <span className="text-slate-400 italic text-sm">Not signed.</span>;
       return <img src={v} alt="signature" className="border border-slate-200 rounded-lg max-h-32 bg-white" />;
