@@ -27,6 +27,7 @@ import {
   fetchFormTemplate,
   checkTemplateAccess,
   submitForm,
+  uploadFormPhotos,
   getCategoryMeta,
   type FormTemplate,
   type FormField,
@@ -364,13 +365,35 @@ export default function FormRunnerScreen() {
     if (!template) return;
     setSubmitting(true);
     try {
-      const payload = (template.fields || []).map((f) => ({
-        id: f.id,
-        label: f.label,
-        type: f.type,
-        value: f.type === 'photo' ? [] : (values[f.id] ?? null),
-      }));
-      await submitForm(template.id, payload);
+      const payload = (template.fields || []).map((f) => {
+        const fieldValue = values[f.id];
+        const value = f.type === 'photo'
+          ? []
+          : f.type === 'compliance' && fieldValue && typeof fieldValue === 'object' && !Array.isArray(fieldValue)
+            ? { ...(fieldValue as Record<string, unknown>), photos: [] }
+            : fieldValue ?? null;
+        return { id: f.id, label: f.label, type: f.type, value };
+      });
+      const submission = await submitForm(template.id, payload);
+      for (const field of template.fields || []) {
+        const value = values[field.id];
+        let photoUris: string[] = [];
+        if (field.type === 'photo') {
+          photoUris = typeof value === 'string' && value.trim() ? [value] : [];
+        } else if (field.type === 'compliance' && value && typeof value === 'object') {
+          const photos = (value as Record<string, unknown>).photos;
+          photoUris = Array.isArray(photos)
+            ? photos
+              .map((photo) => photo && typeof photo === 'object'
+                ? (photo as Record<string, unknown>).uri
+                : null)
+              .filter((uri): uri is string => typeof uri === 'string' && uri.trim().length > 0)
+            : [];
+        }
+        if (photoUris.length > 0) {
+          await uploadFormPhotos(submission.id, field.id, photoUris);
+        }
+      }
       await clearDraft();
       router.replace({
         pathname: '/forms/[id]/submitted',

@@ -43,6 +43,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Info, Camera, StickyNote, X } from 'lucide-react';
 import ImagePreviewModal from '../ImagePreviewModal';
+import AuthedImage from '../AuthedImage';
 
 const STATUS_BUTTONS = [
   {
@@ -275,8 +276,8 @@ export default function ComplianceQuestion({
               data-testid={`compliance-photo-thumb-${field?.id || 'unknown'}-${i}`}
               className="relative aspect-square rounded-lg overflow-hidden border border-slate-200 bg-slate-50 hover:border-brand-blue"
             >
-              <img
-                src={p.file_url}
+              <AuthedImage
+                rawSrc={p.file_url}
                 alt={p.filename || 'photo'}
                 className="w-full h-full object-cover"
                 loading="lazy"

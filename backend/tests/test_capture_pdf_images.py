@@ -93,6 +93,37 @@ def test_form_pdf_embeds_data_uri_in_persisted_file_url():
     assert _image_count(render_form_submission_pdf(submission, {})) >= 2
 
 
+def test_legacy_form_photo_stored_name_is_hydrated_from_gridfs_and_embedded(monkeypatch):
+    import uploads_storage
+    from forms_pdf import render_form_submission_pdf
+    from pdf_image_hydration import hydrate_pdf_images
+
+    png = base64.b64decode(_tiny_png_data_uri().split(",", 1)[1])
+    calls = []
+
+    async def fake_read_upload(subdir, parts):
+        calls.append((subdir, list(parts)))
+        return png, "image/png"
+
+    monkeypatch.setattr(uploads_storage, "read_upload", fake_read_upload)
+    submission = {
+        "id": "sub-photo-1",
+        "template_name_snapshot": "Vehicle / Defects",
+        "fields": [{
+            "field_id": "vehicle_photo",
+            "label": "Photo of Vehicle / Defects",
+            "type": "photo",
+            "value": [{"filename": "photo_0.jpg", "stored_name": "photo_0.jpg"}],
+        }],
+    }
+
+    hydrated = asyncio.run(hydrate_pdf_images(submission))
+
+    assert hydrated["fields"][0]["value"][0]["data_url"].startswith("data:image/png;base64,")
+    assert calls == [("form_photos", ["sub-photo-1", "photo_0.jpg"])]
+    assert _image_count(render_form_submission_pdf(hydrated, {})) >= 1
+
+
 def test_prestart_diary_inspection_and_hazard_pdfs_embed_photos():
     from pdf_renderer import (
         render_hazard_pdf,
@@ -131,6 +162,21 @@ def test_capture_and_form_pdf_routes_hydrate_images_before_rendering():
 
     assert "await hydrate_pdf_images(doc)" in pdf_routes
     assert "await hydrate_pdf_images(sub)" in forms
+
+
+def test_mobile_form_runner_uploads_captured_photos_after_submission_creation():
+    runner = (ROOT / "mobile" / "app" / "forms" / "[id]" / "index.tsx").read_text(encoding="utf-8")
+
+    create_submission = runner.index("const submission = await submitForm(template.id, payload);")
+    upload_photos = runner.index("await uploadFormPhotos(submission.id, field.id, photoUris);")
+    clear_draft = runner.index("await clearDraft();", upload_photos)
+    navigate_to_submitted = runner.index("router.replace({", clear_draft)
+
+    assert "uploadFormPhotos," in runner
+    assert "typeof value === 'string' && value.trim()" in runner
+    assert "typeof uri === 'string' && uri.trim()" in runner
+    assert "photos: []" in runner
+    assert create_submission < upload_photos < clear_draft < navigate_to_submitted
 
 
 def test_submission_viewer_uses_authenticated_photo_and_lightbox_urls():
