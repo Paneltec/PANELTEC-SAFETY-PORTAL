@@ -343,7 +343,11 @@ def photos_section(photo_refs: list) -> list:
         if not url:
             out.append(Paragraph(f'Photo {i + 1}: [reference missing]', BODY_MUTED))
             continue
-        caption = url.rsplit('/', 1)[-1][:64].replace('<', '&lt;')
+        caption = ((ref.get('filename') or ref.get('name') or ref.get('stored_name'))
+                   if isinstance(ref, dict) else None)
+        if not caption:
+            caption = 'photo' if url.startswith('data:') else url.rsplit('/', 1)[-1]
+        caption = caption[:64].replace('<', '&lt;')
         img_flowable = None
         # Data-URI branch — decode inline.
         if isinstance(url, str) and url.startswith('data:') and ',' in url:

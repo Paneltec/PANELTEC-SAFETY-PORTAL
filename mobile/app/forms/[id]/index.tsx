@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import * as Location from 'expo-location';
 import { Colors } from '../../../src/theme/colors';
 import {
   fetchFormTemplate,
@@ -993,6 +994,8 @@ function FieldRenderer({
   field: FormField; value: unknown; onChange: (v: unknown) => void; hasError: boolean;
   allValues?: FieldValues; allFields?: FormField[]; locked?: boolean;
 }) {
+  const [capturingLocation, setCapturingLocation] = useState(false);
+  const [locationError, setLocationError] = useState('');
   const errorBorder = hasError ? { borderWidth: 2, borderColor: Colors.error, borderRadius: 14 } : {};
   const lockedBorder = locked ? { borderWidth: 1, borderColor: '#F17222', borderRadius: 14, backgroundColor: '#FFF7ED' } : {};
   const wrapperStyle = buildFieldWrapperStyle(field.style);
@@ -1012,6 +1015,53 @@ function FieldRenderer({
   // v58.13.132jy — When locked, wrap the field in a no-touch overlay
   // and swap onChange to a no-op so children can't mutate the value.
   const effectiveOnChange = locked ? () => {} : onChange;
+
+  const captureLocation = async () => {
+    if (capturingLocation || locked) return;
+
+    setCapturingLocation(true);
+    setLocationError('');
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setLocationError('Location permission is required. Enable it in your device settings and try again.');
+        return;
+      }
+
+      const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      const { latitude, longitude, accuracy } = location.coords;
+      let address: string | undefined;
+
+      if (field.config?.reverse_geocode === true) {
+        try {
+          const [place] = await Location.reverseGeocodeAsync({ latitude, longitude });
+          if (place) {
+            address = [place.name, place.street, place.city, place.region, place.postalCode, place.country]
+              .filter(Boolean)
+              .join(', ') || undefined;
+          }
+        } catch {
+          // Keep the captured coordinates when address lookup is unavailable.
+        }
+      }
+
+      effectiveOnChange({
+        lat: latitude,
+        lng: longitude,
+        accuracy: accuracy == null ? null : Math.round(accuracy),
+        captured_at: new Date().toISOString(),
+        ...(address ? { address } : {}),
+      });
+    } catch {
+      setLocationError('Unable to get your location. Check location services and try again.');
+    } finally {
+      setCapturingLocation(false);
+    }
+  };
+
+  const gpsValue = typeof value === 'object' && value !== null
+    ? value as { lat?: number; lng?: number }
+    : null;
 
   return (
     <View testID={`form-field-${field.id}`} style={[s.fieldBlock, errorBorder, lockedBorder, wrapperStyle]}>
@@ -1161,18 +1211,26 @@ function FieldRenderer({
       )}
 
       {field.type === 'gps' && (
-        <TouchableOpacity
-          testID={`field-gps-${field.id}`}
-          style={s.gpsBtn}
-          onPress={() => {
-            onChange({ lat: -34.79, lng: 149.13, address: 'Location captured' });
-          }}
-        >
-          <Ionicons name="location" size={18} color={Colors.info} />
-          <Text style={s.gpsBtnText}>
-            {value ? 'Location captured' : 'Tap to capture location'}
-          </Text>
-        </TouchableOpacity>
+        <View>
+          <TouchableOpacity
+            testID={`field-gps-${field.id}`}
+            style={[s.gpsBtn, (capturingLocation || locked) && s.gpsBtnDisabled]}
+            onPress={captureLocation}
+            disabled={capturingLocation || locked}
+          >
+            {capturingLocation
+              ? <ActivityIndicator size="small" color={Colors.info} />
+              : <Ionicons name="location" size={18} color={Colors.info} />}
+            <Text style={s.gpsBtnText}>
+              {capturingLocation
+                ? 'Capturing location…'
+                : gpsValue?.lat != null && gpsValue.lng != null
+                  ? `${gpsValue.lat.toFixed(5)}, ${gpsValue.lng.toFixed(5)}`
+                  : 'Tap to capture location'}
+            </Text>
+          </TouchableOpacity>
+          {!!locationError && <Text style={s.gpsErrorText}>{locationError}</Text>}
+        </View>
       )}
 
       {!['text', 'textarea', 'number', 'date', 'time', 'select', 'radio', 'photo', 'signature', 'gps', 'compliance',
@@ -1338,7 +1396,9 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 10,
     backgroundColor: Colors.infoSoft, borderRadius: 12, padding: 14,
   },
+  gpsBtnDisabled: { opacity: 0.6 },
   gpsBtnText: { fontSize: 14, color: Colors.info, fontWeight: '500' },
+  gpsErrorText: { marginTop: 6, fontSize: 12, color: Colors.error },
 
   // Signature — now handled by SignatureField component
 

@@ -32,6 +32,10 @@ export default function AuthedImage({
     let alive = true;
     setBroken(false);
     if (!rawSrc) { setSrc(null); return () => { alive = false; }; }
+    if (rawSrc.startsWith('data:') || rawSrc.startsWith('blob:')) {
+      setSrc(rawSrc);
+      return () => { alive = false; };
+    }
     filesUrl(rawSrc)
       .then((url) => { if (alive) { setSrc(url); if (onLoaded) onLoaded(url); } })
       .catch(() => { if (alive) { setSrc(null); setBroken(true); } });

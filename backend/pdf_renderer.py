@@ -237,6 +237,62 @@ def _embed(photo_url: str, caption: Optional[str] = None, max_w_in: float = 4.5)
     return out
 
 
+_PHOTO_KEYS = {"photo", "photos", "photo_url", "photo_urls", "evidence_photos"}
+_PHOTO_EXTENSIONS = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
+
+
+def _is_image_ref(ref) -> bool:
+    if isinstance(ref, str):
+        if ref.startswith("data:image/"):
+            return True
+        path = ref.split("?", 1)[0].split("#", 1)[0]
+        return Path(path).suffix.lower() in _PHOTO_EXTENSIONS
+    if not isinstance(ref, dict):
+        return False
+    mime = str(ref.get("mime") or ref.get("content_type") or "").lower()
+    kind = str(ref.get("kind") or ref.get("type") or "").lower()
+    return mime.startswith("image/") or "photo" in kind or "image" in kind or any(
+        _is_image_ref(ref.get(key))
+        for key in ("file_url", "url", "data_url", "photo_url")
+        if ref.get(key)
+    )
+
+
+def _record_photo_refs(record: dict) -> list:
+    refs: list = []
+
+    def _append(value):
+        if isinstance(value, list):
+            for item in value:
+                _append(item)
+        elif isinstance(value, dict):
+            if any(value.get(key) for key in ("file_url", "url", "data_url", "photo_url", "stored_name")):
+                refs.append(value)
+            else:
+                for nested in value.values():
+                    _append(nested)
+        elif isinstance(value, str) and value:
+            refs.append(value)
+
+    def _walk(value):
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                normalized = str(key).lower()
+                if normalized in _PHOTO_KEYS:
+                    _append(nested)
+                elif normalized == "attachments":
+                    attachments = nested if isinstance(nested, list) else [nested]
+                    refs.extend(item for item in attachments if _is_image_ref(item))
+                else:
+                    _walk(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                _walk(nested)
+
+    _walk(record)
+    return refs
+
+
 def _crumb(record: dict, kind: str) -> str:
     parts = []
     parts.append(kind)
@@ -474,6 +530,10 @@ def render_pre_start_pdf(ps: dict) -> bytes:
     if ps.get('notes'):
         story += P.section_label('Notes')
         story += P.description(ps['notes'])
+    photo_refs = _record_photo_refs(ps)
+    if photo_refs:
+        story += P.section_label('Evidence photos')
+        story += P.photos_section(photo_refs)
     story += P.section_label('Signatures')
     story += [P.signatures_section(['Crew lead', 'Site supervisor'])]
     doc.build(story)
@@ -511,6 +571,10 @@ def render_site_diary_pdf(d: dict) -> bytes:
             story += P.description(str(v))
         else:
             story += [P.Paragraph('—', P.BODY_MUTED)]
+    photo_refs = _record_photo_refs(d)
+    if photo_refs:
+        story += P.section_label('Evidence photos')
+        story += P.photos_section(photo_refs)
     story += P.section_label('Signatures')
     story += [P.signatures_section(['Author', 'Approver'])]
     doc.build(story)
@@ -785,7 +849,7 @@ def render_incident_pdf(inc: dict) -> bytes:
     # v58.13.132ia-c — Embed evidence photos inline (was: filename list).
     # Falls back to the pre-.132ia-c attachments list when there are no
     # photos so the section header still renders on empty incidents.
-    photo_refs = list(inc.get('evidence_photos') or inc.get('photo_urls') or [])
+    photo_refs = _record_photo_refs(inc)
     story += P.section_label('Evidence photos')
     story += P.photos_section(photo_refs)
     # Timeline (synthesised if absent)
@@ -855,16 +919,10 @@ def render_inspection_pdf(insp: dict) -> bytes:
                               col_widths=[10 * mm, None, 22 * mm, 50 * mm])]
     else:
         story += [P.Paragraph('No checklist items recorded.', P.BODY_MUTED)]
-    # Photos
-    photo_atts = []
-    for i, it in enumerate(items):
-        if it.get('photo_url'):
-            photo_atts.append({
-                'name': f"item-{i+1}-{(it.get('label') or it.get('item') or 'photo')[:40]}",
-                'kind': 'inspection photo',
-            })
-    story += P.section_label('Attachments')
-    story += P.attachments_section(photo_atts)
+    # Checklist image URLs are embedded inline instead of shown as filenames.
+    photo_refs = _record_photo_refs(insp)
+    story += P.section_label('Evidence photos')
+    story += P.photos_section(photo_refs)
     # Corrective actions
     story += P.section_label('Corrective actions')
     corr = insp.get('corrective_actions') or []
@@ -930,17 +988,21 @@ def render_hazard_pdf(h: dict) -> bytes:
         story += P.section_label('AI analysis')
         story += [P.Paragraph(
             f"<i>{str(h['ai_analysis']).replace('<', '&lt;')}</i>", P.BODY_MUTED)]
-    # Attachments
-    atts: list[dict] = []
-    if h.get('photo_url'):
-        atts.append({'name': h['photo_url'].rsplit('/', 1)[-1], 'kind': 'photo'})
-    for a in (h.get('attachments') or []):
-        if isinstance(a, dict):
-            atts.append(a)
-        elif isinstance(a, str):
-            atts.append({'name': a.rsplit('/', 1)[-1], 'kind': 'file'})
-    story += P.section_label('Attachments')
-    story += P.attachments_section(atts)
+    # Image attachments are embedded inline; retain ordinary file attachments.
+    photo_refs = _record_photo_refs(h)
+    if photo_refs:
+        story += P.section_label('Evidence photos')
+        story += P.photos_section(photo_refs)
+    other_atts = [
+        a for a in (h.get('attachments') or [])
+        if not _is_image_ref(a)
+    ]
+    if other_atts:
+        story += P.section_label('Attachments')
+        story += P.attachments_section([
+            a if isinstance(a, dict) else {'name': str(a).rsplit('/', 1)[-1], 'kind': 'file'}
+            for a in other_atts
+        ])
     # Timeline — synthesise from the dict if no explicit timeline.
     events = list(h.get('timeline') or [])
     if not events:

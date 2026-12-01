@@ -13,6 +13,7 @@ import { X, Loader2, Download, Trash2, Edit3, MapPin, Sparkles, AlertTriangle } 
 import { toast } from 'sonner';
 import PdfActions from './PdfActions';
 import AuthedImage from './AuthedImage'; // v42 · SEC-004 image wrapper
+import { filesUrl } from '../lib/downloadUrl';
 import DeleteRecordButton from './DeleteRecordButton';
 import { getUser } from '../lib/auth';
 import { useCan } from '../lib/permissions';
@@ -99,7 +100,7 @@ function FieldValue({ field, submissionId }) {
                 onClick={() => window.__paneltecLightbox?.(url)}
                 data-testid={`sv-photo-${field.field_id}-${i}`}
                 className="w-28 h-28 rounded-lg overflow-hidden border border-slate-200 hover:border-brand-blue focus:outline-none focus:ring-2 focus:ring-brand-blue">
-                <img src={url} alt="Submission" className="w-full h-full object-cover" />
+                <AuthedImage rawSrc={url} alt="Submission" className="w-full h-full object-cover" />
               </button>
             );
           })}
@@ -110,7 +111,7 @@ function FieldValue({ field, submissionId }) {
       const url = _fileUrl(typeof value === 'string' ? value : value?.url || value?.src);
       if (!url) return <div className="text-sm text-slate-400 italic">—</div>;
       return (
-        <img src={url} alt="Signature" className="mt-1 max-h-24 border border-slate-200 rounded bg-white p-1" />
+        <AuthedImage rawSrc={url} alt="Signature" className="mt-1 max-h-24 border border-slate-200 rounded bg-white p-1" />
       );
     }
     case 'gps': {
@@ -388,7 +389,17 @@ export default function SubmissionViewer({ record, resourceKind, apiPath, onClos
   // Expose a global lightbox opener so nested FieldValue can trigger it
   // without having to thread callbacks through every child.
   useEffect(() => {
-    window.__paneltecLightbox = (url) => setLightboxUrl(url);
+    window.__paneltecLightbox = async (url) => {
+      if (url?.startsWith('data:') || url?.startsWith('blob:')) {
+        setLightboxUrl(url);
+        return;
+      }
+      try {
+        setLightboxUrl(await filesUrl(url));
+      } catch {
+        setLightboxUrl(url);
+      }
+    };
     return () => { delete window.__paneltecLightbox; };
   }, []);
 
@@ -479,7 +490,7 @@ export default function SubmissionViewer({ record, resourceKind, apiPath, onClos
               Show it front-and-centre so it doesn't get hidden behind PDF. */}
           {r.photo_url && (
             <div className="mb-4">
-              <button type="button" onClick={() => setLightboxUrl(_fileUrl(r.photo_url))}
+              <button type="button" onClick={() => window.__paneltecLightbox?.(_fileUrl(r.photo_url))}
                 data-testid="submission-viewer-primary-photo"
                 className="block w-full max-w-md rounded-xl overflow-hidden border border-slate-200 hover:border-brand-blue focus:outline-none focus:ring-2 focus:ring-brand-blue">
                 <AuthedImage rawSrc={r.photo_url} alt="Primary" className="w-full h-56 object-cover" />

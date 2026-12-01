@@ -113,6 +113,18 @@ def _photo_path(submission_id: str, photo: dict) -> Optional[Path]:
     return p if p.exists() else None
 
 
+def _photo_data(photo: dict) -> Optional[bytes]:
+    for key in ("data_url", "file_url", "url"):
+        value = (photo or {}).get(key)
+        if not isinstance(value, str) or not value.startswith("data:image/") or "," not in value:
+            continue
+        try:
+            return base64.b64decode(value.split(",", 1)[1], validate=False)
+        except Exception:
+            return None
+    return None
+
+
 def _decode_signature(b64: Optional[str]) -> Optional[bytes]:
     """react-signature-canvas exports `data:image/png;base64,XXXX`."""
     if not b64 or not isinstance(b64, str):
@@ -232,28 +244,33 @@ def _render_compliance_answer(story: list, field: dict, submission_id: str) -> N
 
     # 2. Photo thumbnail row — up to 4 wide. Additional rows overflow
     #    naturally when there are >4 photos.
-    resolved_paths: list[Path] = []
+    resolved_photos: list[tuple[Optional[Path], Optional[bytes]]] = []
     missing: list[str] = []
     for ph in photos:
         if not isinstance(ph, dict):
             continue
         p = _photo_path(submission_id, ph)
-        if p is not None:
-            resolved_paths.append(p)
+        raw = _photo_data(ph)
+        if p is not None or raw is not None:
+            resolved_photos.append((p, raw))
         else:
             missing.append(ph.get("filename") or ph.get("stored_name") or "photo")
-    if resolved_paths:
+    if resolved_photos:
         thumb_w = 1.5 * inch
         thumb_h = 1.1 * inch
         row: list = []
         rows: list[list] = [row]
-        for path in resolved_paths:
+        for path, raw in resolved_photos:
             if len(row) >= 4:
                 row = []
                 rows.append(row)
             try:
-                row.append(Image(str(path), width=thumb_w, height=thumb_h,
-                                 kind="proportional"))
+                if raw:
+                    row.append(Image(io.BytesIO(raw), width=thumb_w, height=thumb_h,
+                                     kind="proportional"))
+                else:
+                    row.append(Image(str(path), width=thumb_w, height=thumb_h,
+                                     kind="proportional"))
             except Exception:
                 row.append(_para("[photo]", "PtMuted"))
         # Pad final row so the last chunk left-aligns properly.
@@ -458,9 +475,13 @@ def render_form_submission_pdf(sub: dict, template: dict) -> bytes:
             # v160.3.0-adjust-16a (photo suppression) — Skip empty photo
             # fields entirely.
             if ftype == "photo":
-                has_photo = isinstance(val, list) and any(
-                    isinstance(ph, dict) and (ph.get("filename") or ph.get("url") or ph.get("data_url"))
-                    for ph in val
+                photo_values = val if isinstance(val, list) else [val]
+                has_photo = any(
+                    (isinstance(ph, dict) and (
+                        ph.get("filename") or ph.get("stored_name") or ph.get("file_url")
+                        or ph.get("url") or ph.get("data_url")
+                    )) or (isinstance(ph, str) and ph.startswith("data:image/"))
+                    for ph in photo_values
                 )
                 if not has_photo:
                     continue
@@ -504,9 +525,23 @@ def render_form_submission_pdf(sub: dict, template: dict) -> bytes:
                 story += [Spacer(1, 2), Paragraph(f"<b>{label}</b>", STYLES["PtBody"])]
 
             if ftype == "photo":
-                for ph in val:
+                for ph in photo_values:
+                    if isinstance(ph, str):
+                        ph = {"data_url": ph}
+                    if not isinstance(ph, dict):
+                        story.append(_para("[Photo unavailable]", "PtMuted"))
+                        continue
+                    raw = _photo_data(ph)
                     path = _photo_path(sub.get("id", ""), ph)
-                    if path:
+                    if raw:
+                        try:
+                            img = Image(io.BytesIO(raw), width=4.0 * inch, height=3.0 * inch,
+                                        kind="proportional")
+                            story.append(img)
+                            story.append(_para(ph.get("filename") or "", "PtSmall"))
+                        except Exception:
+                            story.append(_para("[Photo unavailable]", "PtMuted"))
+                    elif path:
                         try:
                             img = Image(str(path), width=4.0 * inch, height=3.0 * inch,
                                         kind="proportional")
@@ -611,16 +646,21 @@ def render_form_submission_pdf(sub: dict, template: dict) -> bytes:
         for ph in evidence:
             if not isinstance(ph, dict):
                 continue
+            raw = _photo_data(ph)
             path = _photo_path(sub.get("id", ""), ph)
-            if path is None:
+            if raw is None and path is None:
                 missing.append(ph.get("filename") or ph.get("stored_name") or "photo")
                 continue
             if len(row) >= 4:
                 row = []
                 rows.append(row)
             try:
-                row.append(Image(str(path), width=thumb_w, height=thumb_h,
-                                 kind="proportional"))
+                if raw:
+                    row.append(Image(io.BytesIO(raw), width=thumb_w, height=thumb_h,
+                                     kind="proportional"))
+                else:
+                    row.append(Image(str(path), width=thumb_w, height=thumb_h,
+                                     kind="proportional"))
             except Exception:
                 row.append(_para("[photo]", "PtMuted"))
         while rows[-1] and len(rows[-1]) < 4:

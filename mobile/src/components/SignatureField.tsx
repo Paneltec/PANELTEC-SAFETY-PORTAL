@@ -159,7 +159,9 @@ function SignatureModal({ visible, onSave, onCancel, label }: {
           </TouchableOpacity>
           <View style={sm.headerCenter}>
             <Ionicons name="create-outline" size={18} color={Colors.orange} />
-            <Text style={sm.headerTitle}>{label || 'Signature'}</Text>
+            <Text style={sm.headerTitle} numberOfLines={1} ellipsizeMode="tail">
+              {label || 'Signature'}
+            </Text>
           </View>
           <TouchableOpacity
             testID="signature-modal-done"
@@ -248,8 +250,8 @@ const sm = StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
   headerBtn: { minWidth: 64, paddingVertical: 8 },
-  headerCenter: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  headerTitle: { fontSize: 17, fontWeight: '700', color: Colors.ink },
+  headerCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: 12 },
+  headerTitle: { flexShrink: 1, fontSize: 17, fontWeight: '700', color: Colors.ink },
   cancelText: { fontSize: 16, color: Colors.textTertiary, fontWeight: '500' },
   doneBtn: {
     backgroundColor: Colors.orange, borderRadius: 10,
