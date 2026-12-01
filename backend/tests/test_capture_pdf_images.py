@@ -118,6 +118,13 @@ def test_prestart_diary_inspection_and_hazard_pdfs_embed_photos():
     assert all(_image_count(pdf) >= 1 for pdf in records)
 
 
+def test_prestart_and_hazard_templates_always_include_photo_sections():
+    renderer = (BACKEND / "pdf_renderer.py").read_text(encoding="utf-8")
+
+    assert renderer.count("story += P.section_label('Evidence photos')") >= 2
+    assert "story += P.photos_section(photo_refs)" in renderer
+
+
 def test_capture_and_form_pdf_routes_hydrate_images_before_rendering():
     pdf_routes = (BACKEND / "pdf_routes.py").read_text(encoding="utf-8")
     forms = (BACKEND / "forms.py").read_text(encoding="utf-8")
