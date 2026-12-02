@@ -11,7 +11,7 @@ import React, { useEffect } from 'react';
 import { View, StyleSheet, ActivityIndicator, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Colors } from '../src/theme/colors';
-import { hasValidSession, isProvisioned } from '../src/services/auth';
+import { hasValidSession, isProvisioned, pairWithPortalUser } from '../src/services/auth';
 import Wordmark from '../src/components/Wordmark';
 
 export default function SplashScreen() {
@@ -21,6 +21,8 @@ export default function SplashScreen() {
       if (Platform.OS === 'web') {
         sessionStorage.removeItem('paneltec_preview_jwt');
         sessionStorage.removeItem('paneltec_preview_user');
+        // Website phone app: always pair with the logged-in portal user.
+        if (await pairWithPortalUser()) { router.replace('/(tabs)/home'); return; }
       }
       if (await hasValidSession()) router.replace('/(tabs)/home');
       else if (await isProvisioned()) router.replace('/(auth)/pin-entry');

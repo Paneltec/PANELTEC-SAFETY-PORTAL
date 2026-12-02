@@ -24,7 +24,7 @@ import Wordmark from '../../src/components/Wordmark';
 import {
   pinLogin, isPreviewSession, getDeviceId,
   fetchDeviceHint, fullWipe, clearDeviceHintCache,
-  isAccountDevice, accountPinLogin,
+  isAccountDevice, accountPinLogin, pairWithPortalUser,
   type DeviceHintResponse,
 } from '../../src/services/auth';
 import * as Application from 'expo-application';
@@ -64,6 +64,11 @@ export default function PinEntryScreen() {
       return;
     }
     (async () => {
+      // Website phone app re-pairs with the logged-in portal user (web only).
+      if (await pairWithPortalUser()) {
+        router.replace('/(tabs)/home');
+        return;
+      }
       const id = await getDeviceId();
       setAccountDevice(await isAccountDevice());
       setDeviceIdState(id);

@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from db import db
 from auth import get_current_user, create_access_token, _secret, JWT_ALGORITHM
+from auth_mobile_pin import is_reserved_device_id
 from models import new_id, now_iso
 
 _log = logging.getLogger(__name__)
@@ -202,6 +203,8 @@ async def redeem_onboarding_token(body: RedeemIn):
     device_id = body.device_id.strip()
     if not device_id:
         raise HTTPException(400, "A device ID is required for account pairing")
+    if is_reserved_device_id(device_id):
+        raise HTTPException(400, "This device ID is reserved and cannot be paired")
 
     doc = await db.mobile_onboarding_tokens.find_one(
         {"token": body.token, "used": False},
@@ -295,7 +298,7 @@ async def pin_set(body: PinSetIn, request: Request):
         raise HTTPException(401, "Invalid session type — must use onboarding temp session")
 
     device_id = body.device_id.strip()
-    if not device_id or payload.get("device_id") != device_id:
+    if not device_id or payload.get("device_id") != device_id or is_reserved_device_id(device_id):
         raise HTTPException(401, "Setup session is not valid for this paired device")
 
     user_id = payload["sub"]
@@ -346,7 +349,7 @@ async def pin_verify(body: PinVerifyIn):
     # Employee IDs identify an account but do not prove that this device
     # was paired through the account-QR flow.
     device_id = (body.device_id or "").strip()
-    if not device_id:
+    if not device_id or is_reserved_device_id(device_id):
         raise HTTPException(403, detail={"error": "device_not_paired"})
     query = {"mobile_devices.device_id": device_id}
 
