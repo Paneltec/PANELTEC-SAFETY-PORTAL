@@ -1,13 +1,13 @@
 /**
  * Tab layout — v58.13.132n5m3
- * 5 tabs: HOME · FORMS · FLEET · MY WORK · SETTINGS
+ * 6 tabs: HOME · FORMS · FLEET · MY WORK · DOCUMENTS · SETTINGS
  * .132n5m3 — Added MY WORK tab (light scaffold).
- * .132mc — Documents tab hidden (doc-library now web-only per admin cutover).
+ * Shared documents tab is available for files shared with the signed-in user.
  * Haptic feedback on tab switch.
- * profile.tsx and docs.tsx kept in (tabs) but hidden via href: null.
+ * profile.tsx remains hidden for deep links from Settings.
  */
 import React from 'react';
-import { Platform } from 'react-native';
+import { Platform, type ColorValue } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,10 +16,10 @@ import { lightHaptic } from '../../src/services/haptics';
 
 function TabIcon({ name, color, size }: {
   name: keyof typeof Ionicons.glyphMap;
-  color: string;
+  color: ColorValue;
   size: number;
 }) {
-  return <Ionicons name={name} size={size} color={color} />;
+  return <Ionicons name={name} size={size} color={String(color)} />;
 }
 
 export default function TabLayout() {
@@ -93,7 +93,12 @@ export default function TabLayout() {
       />
       <Tabs.Screen
         name="docs"
-        options={{ href: null }}
+        options={{
+          title: 'Documents',
+          tabBarIcon: ({ focused, color }) => (
+            <TabIcon name={focused ? 'folder' : 'folder-outline'} color={color} size={22} />
+          ),
+        }}
       />
       <Tabs.Screen
         name="settings"

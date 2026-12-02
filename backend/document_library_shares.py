@@ -194,6 +194,39 @@ def _shares_query_for_user(user: dict) -> dict:
     }
 
 
+async def _shared_folder_path(
+    folder_id: Optional[str],
+    org_id: str,
+    folders: Dict[str, Optional[dict]],
+    paths: Dict[str, str],
+) -> str:
+    """Return the folder breadcrumb for a shared file, bounded to 8 levels."""
+    if not folder_id:
+        return ""
+    if folder_id in paths:
+        return paths[folder_id]
+
+    async def _get_folder(fid: str) -> Optional[dict]:
+        if fid not in folders:
+            folders[fid] = await db.doc_folders.find_one(
+                {"id": fid, "org_id": org_id},
+                {"_id": 0, "id": 1, "name": 1, "parent_folder_id": 1},
+            )
+        return folders[fid]
+
+    parts: List[str] = []
+    seen = set()
+    current = await _get_folder(folder_id)
+    while current and current["id"] not in seen and len(parts) < 8:
+        seen.add(current["id"])
+        parts.append(current["name"])
+        parent_id = current.get("parent_folder_id")
+        current = await _get_folder(parent_id) if parent_id else None
+    path = " / ".join(reversed(parts))
+    paths[folder_id] = path
+    return path
+
+
 @router.get("/shared-with-me")
 async def shared_with_me(user: dict = Depends(get_current_user)):
     """Non-admin endpoint. Returns files the current user has an
@@ -220,18 +253,21 @@ async def shared_with_me(user: dict = Depends(get_current_user)):
         {"_id": 0},
     )
     out: List[Dict[str, Any]] = []
+    folder_cache: Dict[str, Optional[dict]] = {}
+    path_cache: Dict[str, str] = {}
     async for f in files_cur:
         s = best[f["id"]]
-        # Folder path context — 1 level up is enough for v1 UI.
-        folder = await db.doc_folders.find_one(
-            {"id": f.get("folder_id"), "org_id": user["org_id"]},
-            {"_id": 0, "name": 1},
+        folder_id = f.get("folder_id")
+        folder_path = await _shared_folder_path(
+            folder_id, user["org_id"], folder_cache, path_cache,
         )
+        folder = folder_cache.get(folder_id) if folder_id else None
         row = _serialise_file(f)
         row["shared_permission"] = s["permission"]
         row["shared_at"] = s["created_at"]
         row["shared_by"] = s.get("granted_by_name")
         row["folder_name"] = (folder or {}).get("name")
+        row["folder_path"] = folder_path
         out.append(row)
     return out
 
