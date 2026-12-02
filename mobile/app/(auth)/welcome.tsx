@@ -15,7 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { CameraView } from 'expo-camera';
 import { useScannerCamera } from '../../src/hooks/useScannerCamera';
 import { Colors } from '../../src/theme/colors';
-import { isProvisioned, isPreviewSession, hasValidSession, redeemAccount, setAccountPin } from '../../src/services/auth';
+import { isProvisioned, isPreviewSession, hasValidSession, redeemAccount, setAccountPin, pairWithPortalUser } from '../../src/services/auth';
 import { classifyOnboardingQr } from '../../src/services/onboardingQr';
 import * as Application from 'expo-application';
 import { SHIP_LABEL } from '../../src/lib/version';
@@ -40,6 +40,11 @@ export default function WelcomeScreen() {
     (async () => {
       // Preview bypass
       if (isPreviewSession()) {
+        router.replace('/(tabs)/home');
+        return;
+      }
+      // Website phone app pairs with the logged-in portal user (web only).
+      if (await pairWithPortalUser()) {
         router.replace('/(tabs)/home');
         return;
       }

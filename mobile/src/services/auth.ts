@@ -101,6 +101,13 @@ export interface RateLimitError {
 }
 
 // ── Device ID ────────────────────────────────────────────────────
+// Reserved for the phone app running inside the website (admin Phone App
+// page). Must match backend `auth_mobile_pin.WEB_DEVICE_ID`. Never used
+// by native builds.
+export const WEB_DEVICE_ID = 'paneltec-website';
+// Portal JWT key (frontend `lib/api.js` TOKEN_KEY) — same origin as /m/.
+const PORTAL_TOKEN_KEY = 'paneltec_token';
+
 export async function getDeviceId(): Promise<string | null> {
   return Storage.getItem(KEYS.deviceId);
 }
@@ -273,31 +280,81 @@ export async function pinLogin(
     }
 
     const data: PinLoginResponse = await resp.json();
-    // Store session
-    await Storage.setItem(KEYS.sessionToken, data.session_token);
-    await Storage.setItem(KEYS.jwt, data.session_token); // legacy compat
-    await Storage.setItem(KEYS.user, JSON.stringify({
-      id: data.user_id,
-      name: data.name,
-      email: data.email,
-      role_id: data.role_id,
-      role_label: data.role_label,
-      org_id: data.org_id,
-      org_name: data.org_name,
-    }));
-    await Storage.setItem(KEYS.roleId, data.role_id);
-    await Storage.setItem(KEYS.roleLabel, data.role_label);
-    await Storage.setItem(KEYS.orgId, data.org_id);
-    await Storage.setItem(KEYS.orgName, data.org_name);
-    if (data.permissions_snapshot) {
-      await Storage.setItem(KEYS.permissions, JSON.stringify(data.permissions_snapshot));
-    }
-    // Invalidate hint cache so next login picks up the new binding
-    clearDeviceHintCache();
+    await storePinSession(data);
     return { ok: true, data };
   } catch {
     return { ok: false, error: 'network' as const };
   }
+}
+
+async function storePinSession(data: PinLoginResponse, base: Record<string, unknown> = {}): Promise<void> {
+  await Storage.setItem(KEYS.sessionToken, data.session_token);
+  await Storage.setItem(KEYS.jwt, data.session_token); // legacy compat
+  await Storage.setItem(KEYS.user, JSON.stringify({
+    ...base,
+    id: data.user_id,
+    name: data.name,
+    email: data.email,
+    role_id: data.role_id,
+    role_label: data.role_label,
+    org_id: data.org_id,
+    org_name: data.org_name,
+  }));
+  await Storage.setItem(KEYS.roleId, data.role_id);
+  await Storage.setItem(KEYS.roleLabel, data.role_label);
+  await Storage.setItem(KEYS.orgId, data.org_id);
+  await Storage.setItem(KEYS.orgName, data.org_name);
+  if (data.permissions_snapshot) {
+    await Storage.setItem(KEYS.permissions, JSON.stringify(data.permissions_snapshot));
+  }
+  // Invalidate hint cache so next login picks up the new binding
+  clearDeviceHintCache();
+}
+
+// Website pairing — web build only. Pairs with the user logged into the
+// portal (same origin) under WEB_DEVICE_ID, with no QR or PIN. Native
+// builds return false immediately so their QR / PIN flows are unchanged.
+export async function pairWithPortalUser(): Promise<boolean> {
+  if (Platform.OS !== 'web') return false;
+  let portalToken: string | null = null;
+  let portalUser: Record<string, unknown> = {};
+  try {
+    portalToken = window.localStorage.getItem(PORTAL_TOKEN_KEY);
+    const rawUser = window.localStorage.getItem(KEYS.user);
+    if (rawUser) portalUser = JSON.parse(rawUser) || {};
+  } catch { /* no browser storage */ }
+  if (!portalToken) {
+    await dropWebPairing();
+    return false;
+  }
+  try {
+    const resp = await fetch(`${API}/api/auth/mobile/web-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${portalToken}` },
+    });
+    if (!resp.ok) {
+      if (resp.status === 401 || resp.status === 403) await dropWebPairing();
+      return false;
+    }
+    const data: PinLoginResponse = await resp.json();
+    if (typeof data.session_token !== 'string' || !data.session_token || !data.user_id) return false;
+    // `paneltec_user` is shared with the portal on this origin — keep its
+    // fields when it is the same person so the website isn't disturbed.
+    await storePinSession(data, portalUser.id === data.user_id ? portalUser : {});
+    await setDeviceId(WEB_DEVICE_ID);
+    await Storage.deleteItem(KEYS.accountDevice);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function dropWebPairing(): Promise<void> {
+  if ((await getDeviceId()) !== WEB_DEVICE_ID) return;
+  await Storage.deleteItem(KEYS.sessionToken);
+  await Storage.deleteItem(KEYS.jwt);
+  await Storage.deleteItem(KEYS.deviceId);
+  clearDeviceHintCache();
 }
 
 // ── Session Accessors ────────────────────────────────────────────

@@ -46,14 +46,25 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 import bcrypt
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from auth import create_access_token, verify_password
+from auth import create_access_token, get_current_user, verify_password
 from db import db
 
 router = APIRouter(prefix="/auth/mobile", tags=["mobile-auth"])
 PIN_RE = re.compile(r"^\d{4}$")
+
+# Reserved device id for the phone app running inside the website
+# (admin "Phone App" page). It is never stored on `users.mobile_devices`
+# or `users.last_mobile_device_id`, so it can't claim a handset pairing
+# and QR / PIN flows reject it outright.
+WEB_DEVICE_ID = "paneltec-website"
+WEB_SESSION_HOURS = 12
+
+
+def is_reserved_device_id(device_id: Optional[str]) -> bool:
+    return (device_id or "").strip().lower() == WEB_DEVICE_ID
 
 # Lockout policy. Stricter than the admin-console PIN because a mobile
 # handset can potentially brute-force overnight without being noticed;
@@ -187,7 +198,7 @@ async def pin_login(body: MobilePinLoginIn, request: Request) -> dict:
         raise HTTPException(400, detail={"error": "invalid_pin_format"})
 
     device_id = (body.device_id or "").strip()
-    if not device_id:
+    if not device_id or is_reserved_device_id(device_id):
         raise HTTPException(403, detail={"error": "device_not_paired"})
 
     paired_user = await db.users.find_one(
@@ -332,6 +343,64 @@ async def pin_login(body: MobilePinLoginIn, request: Request) -> dict:
     }
 
 
+# ─────────────── POST /auth/mobile/web-session ───────────────
+#
+# Website phone app: exchanges the logged-in portal session for a
+# mobile session under the reserved WEB_DEVICE_ID. No QR, no PIN and
+# no device pairing is written, so handset pairings are untouched.
+
+@router.post("/web-session")
+async def web_session(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("preview"):
+        raise HTTPException(403, detail={"error": "preview_not_allowed"})
+    from permissions import can, effective_for
+    if not await can(user, "mobile_preview", "view"):
+        raise HTTPException(403, detail="Permission denied: mobile_preview.view")
+
+    match = await db.users.find_one(
+        {"id": user["id"]},
+        {"_id": 0, "id": 1, "email": 1, "name": 1, "role": 1,
+         "role_id": 1, "org_id": 1, "status": 1, "token_version": 1,
+         "activation_status": 1},
+    )
+    if not match:
+        raise HTTPException(401, detail={"error": "account_disabled"})
+    if (match.get("status") or "").lower() == "disabled":
+        raise HTTPException(401, detail={"error": "account_disabled"})
+    if match.get("activation_status") == "pending_activation":
+        raise HTTPException(401, detail={"error": "account_pending_activation"})
+
+    token = create_access_token(
+        match["id"],
+        match["email"],
+        match.get("token_version", 0),
+        absolute_hours=WEB_SESSION_HOURS,
+    )
+    expires_at = (_now() + timedelta(hours=WEB_SESSION_HOURS)).isoformat()
+
+    org = await db.orgs.find_one({"id": match["org_id"]},
+                                 {"_id": 0, "name": 1}) or {}
+    role_label = await _role_label(match.get("role_id"))
+    try:
+        perms = await effective_for(match)
+    except Exception:
+        perms = {}
+
+    return {
+        "user_id":                  match["id"],
+        "name":                     match.get("name") or match.get("email"),
+        "email":                    match["email"],
+        "role_id":                  match.get("role_id"),
+        "role_label":               role_label,
+        "org_id":                   match["org_id"],
+        "org_name":                 org.get("name"),
+        "device_id":                WEB_DEVICE_ID,
+        "session_token":            token,
+        "session_token_expires_at": expires_at,
+        "permissions_snapshot":     perms,
+    }
+
+
 # ─────────────── GET /auth/mobile/device-hint ───────────────
 #
 # v58.13.132ck — Pre-login "Welcome back <first-name>" hint.
@@ -379,7 +448,7 @@ async def device_hint(request: Request, device_id: str = "") -> dict:
       never leaks a "there's SOMEONE bound to something" oracle).
     """
     device_id = (device_id or "").strip()
-    if not device_id:
+    if not device_id or is_reserved_device_id(device_id):
         return {"bound": False}
 
     user = await db.users.find_one(
