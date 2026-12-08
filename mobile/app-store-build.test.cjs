@@ -18,6 +18,6 @@ test('SDK 57 iOS builds enable the scene lifecycle', () => {
     name === 'expo-build-properties' && options.ios.enableSceneSupport === true));
 });
 
-test('iOS build number advances beyond the uploaded build 188', () => {
-  assert.equal(app.ios.buildNumber, '189');
+test('iOS build number advances beyond the uploaded build 189', () => {
+  assert.equal(app.ios.buildNumber, '190');
 });

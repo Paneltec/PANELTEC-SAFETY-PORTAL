@@ -30,17 +30,18 @@ import io
 import logging
 import zipfile
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter, Body, Depends, File, Form, HTTPException, UploadFile,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from auth import get_current_user
 from db import db
 from models import new_id, now_iso
-from permissions import require_module
+from permissions import can, require_module
 
 log = logging.getLogger("paneltec.doclib.shares")
 
@@ -82,6 +83,14 @@ async def _resolve_file(file_id: str, org_id: str) -> dict:
     if not doc:
         raise HTTPException(404, "file not found")
     return doc
+
+
+async def _require_document_permission(user: dict, action: str) -> None:
+    if not await can(user, "documents", action):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Permission denied: documents.{action}",
+        )
 
 
 def _serialise_file(doc: dict) -> dict:
@@ -232,6 +241,8 @@ async def shared_with_me(user: dict = Depends(get_current_user)):
     """Non-admin endpoint. Returns files the current user has an
     active share on — deduped when multiple share rows point at the
     same file, preferring the highest permission."""
+    await _require_document_permission(user, "view")
+    can_open = await can(user, "documents", "open")
     shares = await db.doc_shares.find(
         _shares_query_for_user(user), {"_id": 0},
     ).to_list(2000)
@@ -268,6 +279,7 @@ async def shared_with_me(user: dict = Depends(get_current_user)):
         row["shared_by"] = s.get("granted_by_name")
         row["folder_name"] = (folder or {}).get("name")
         row["folder_path"] = folder_path
+        row["can_open"] = can_open
         out.append(row)
     return out
 
@@ -299,6 +311,8 @@ async def shared_download(file_id: str,
     """Share-scoped download. 403 if no download-permission share
     exists for this user + file combination. Admins bypass and get
     the raw stream (mirrors the legacy download endpoint's shape)."""
+    await _require_document_permission(user, "view")
+    await _require_document_permission(user, "open")
     if not await _user_has_download_share(user, file_id):
         raise HTTPException(
             403, "no download permission on this file",
@@ -328,6 +342,40 @@ async def shared_download(file_id: str,
         _iter(),
         media_type=doc.get("mime") or mime or "application/octet-stream",
         headers=headers,
+    )
+
+
+@router.get("/shared-with-me/files/{file_id}/open")
+async def shared_open(file_id: str,
+                      user: dict = Depends(get_current_user)):
+    """Share-scoped inline file response for viewers. Any active share
+    grants viewing; download permission remains enforced separately."""
+    await _require_document_permission(user, "view")
+    await _require_document_permission(user, "open")
+    if not await _user_has_any_share(user, file_id):
+        raise HTTPException(403, "no view permission on this file")
+    doc = await _resolve_file(file_id, user["org_id"])
+    from uploads_storage import read_upload
+    try:
+        got = await read_upload(
+            "document_library", [doc["folder_id"], doc["stored_name"]],
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.error("[shared-open] storage read failed for %s: %s", file_id, exc)
+        raise HTTPException(503, "file storage is temporarily unavailable") from exc
+    if not got:
+        raise HTTPException(410, "file bytes missing on backend")
+    buf, mime = got
+
+    from display_filename import display_filename
+    filename = display_filename(doc["filename"]) or doc["filename"]
+    return Response(
+        content=buf,
+        media_type=doc.get("mime") or mime or "application/octet-stream",
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename, safe='')}",
+            "Cache-Control": "private, no-store",
+        },
     )
 
 

@@ -37,6 +37,8 @@ export type ApiResult<T> =
 interface RequestOptions {
   /** Override timeout in ms. GET default 20s, POST default 45s. */
   timeoutMs?: number;
+  /** Declare that this request originates from the Expo mobile client. */
+  clientPlatform?: 'mobile';
   /** External abort signal — chained with the internal timeout controller. */
   signal?: AbortSignal;
 }
@@ -84,7 +86,11 @@ export async function authGet<T>(
     const simHeaders = await getSimulateHeaders();
     const resp = await fetch(`${API}${path}`, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${jwt}`, ...simHeaders },
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        ...(opts?.clientPlatform ? { 'X-Client-Platform': opts.clientPlatform } : {}),
+        ...simHeaders,
+      },
       signal,
     });
 
