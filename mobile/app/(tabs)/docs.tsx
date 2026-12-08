@@ -14,6 +14,7 @@ import { clearSession } from '../../src/services/auth';
 import {
   downloadSharedDocument,
   listSharedDocuments,
+  openSharedDocument,
   SharedDocumentsSessionExpiredError,
   type SharedDocument,
 } from '../../src/services/sharedDocuments';
@@ -47,6 +48,7 @@ export default function DocsScreen() {
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const { data: documents = [], isLoading, isError, error, refetch } = useQuery<SharedDocument[], Error>({
@@ -122,6 +124,21 @@ export default function DocsScreen() {
       }
     } finally {
       setDownloadingId(null);
+    }
+  }, [handleExpired]);
+
+  const onOpen = useCallback(async (document: SharedDocument) => {
+    setOpeningId(document.id);
+    try {
+      await openSharedDocument(document);
+    } catch (openError: any) {
+      if (openError instanceof SharedDocumentsSessionExpiredError) {
+        await handleExpired();
+      } else {
+        Alert.alert('Open failed', openError?.message || 'Could not open this document. Please try again.');
+      }
+    } finally {
+      setOpeningId(null);
     }
   }, [handleExpired]);
 
@@ -202,7 +219,8 @@ export default function DocsScreen() {
           <View style={styles.list}>
             {!!search.trim() && <Text style={styles.resultLabel}>{filteredDocuments.length} result{filteredDocuments.length !== 1 ? 's' : ''}</Text>}
             {filteredDocuments.map((document) => {
-              const canDownload = document.shared_permission === 'download';
+              const canOpen = document.can_open === true;
+              const canDownload = canOpen && document.shared_permission === 'download';
               const size = formatSize(document.size_bytes ?? document.size);
               const sharedDate = formatDate(document.shared_at);
               const category = categoryPath(document);
@@ -218,29 +236,45 @@ export default function DocsScreen() {
                     {!!document.shared_by && <Text style={styles.metadata} numberOfLines={1}>Shared by {document.shared_by}</Text>}
                     <View style={[styles.permissionBadge, canDownload ? styles.downloadBadge : styles.viewBadge]}>
                       <Ionicons
-                        name={canDownload ? 'download-outline' : 'eye-outline'}
+                        name={!canOpen ? 'lock-closed-outline' : canDownload ? 'download-outline' : 'eye-outline'}
                         size={13}
-                        color={canDownload ? Colors.green : Colors.onCardMuted}
+                        color={!canOpen ? Colors.error : canDownload ? Colors.green : Colors.onCardMuted}
                       />
                       <Text style={[styles.permissionText, canDownload ? styles.downloadPermission : styles.viewPermission]}>
-                        {canDownload ? 'Download allowed' : 'View only'}
+                        {!canOpen ? 'Open unavailable' : canDownload ? 'Download allowed' : 'View only'}
                       </Text>
                     </View>
                   </View>
-                  {canDownload && (
-                    <TouchableOpacity
-                      style={styles.downloadButton}
-                      onPress={() => void onDownload(document)}
-                      disabled={downloadingId === document.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Download ${document.filename}`}
-                      testID={`shared-download-${document.id}`}
-                    >
-                      {downloadingId === document.id
-                        ? <ActivityIndicator size="small" color={Colors.white} />
-                        : <Ionicons name="download-outline" size={19} color={Colors.white} />}
-                    </TouchableOpacity>
-                  )}
+                  <View style={styles.actions}>
+                    {canOpen && (
+                      <TouchableOpacity
+                        style={styles.openButton}
+                        onPress={() => void onOpen(document)}
+                        disabled={openingId === document.id || downloadingId === document.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open ${document.filename}`}
+                        testID={`shared-open-${document.id}`}
+                      >
+                        {openingId === document.id
+                          ? <ActivityIndicator size="small" color={Colors.white} />
+                          : <Ionicons name="open-outline" size={19} color={Colors.white} />}
+                      </TouchableOpacity>
+                    )}
+                    {canDownload && (
+                      <TouchableOpacity
+                        style={styles.downloadButton}
+                        onPress={() => void onDownload(document)}
+                        disabled={downloadingId === document.id || openingId === document.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Download ${document.filename}`}
+                        testID={`shared-download-${document.id}`}
+                      >
+                        {downloadingId === document.id
+                          ? <ActivityIndicator size="small" color={Colors.white} />
+                          : <Ionicons name="download-outline" size={19} color={Colors.white} />}
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 </View>
               );
             })}
@@ -314,6 +348,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.orangeSoft, borderRadius: 12,
   },
   documentInfo: { flex: 1, gap: 5 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   filename: { color: Colors.ink, fontSize: 15, fontWeight: '700' },
   metadata: { color: Colors.textTertiary, fontSize: 12, lineHeight: 17 },
   permissionBadge: {
@@ -327,6 +362,10 @@ const styles = StyleSheet.create({
   viewPermission: { color: Colors.textTertiary },
   downloadButton: {
     width: 42, height: 42, borderRadius: 12, backgroundColor: Colors.orange,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  openButton: {
+    width: 42, height: 42, borderRadius: 12, backgroundColor: Colors.navy,
     alignItems: 'center', justifyContent: 'center',
   },
   stateCard: {
