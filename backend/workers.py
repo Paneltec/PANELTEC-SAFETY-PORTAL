@@ -876,10 +876,8 @@ async def sync_from_simpro(body: SyncRequest, user: dict = Depends(get_current_u
 # v160.2.2 — /me/worker-profile (mounted at /api/me by server.py)
 #
 # Returns the caller's OWN worker row + certifications for the mobile
-# "My Profile" screen. Strictly read-only. If no worker record is
-# linked to the caller's user we return `{worker: null, certifications: []}`
-# with a 200 so the mobile screen can render a friendly empty state
-# instead of a hard error banner.
+# "My Profile" screen. Strictly read-only. Legacy identities are only
+# accepted when they resolve to one worker that is not linked elsewhere.
 # ─────────────────────────────────────────────────────────────────────
 me_router = APIRouter(prefix="/me", tags=["me"])
 
@@ -892,12 +890,74 @@ async def get_my_worker_profile(user: dict = Depends(get_current_user)):
     from worker_certifications import _serialise_cert
 
     org_id = user["org_id"]
-    email = (user.get("email") or "").lower()
-    query = {
-        "org_id": org_id, "deleted_at": None,
-        "$or": [{"user_id": user["id"]}] + ([{"email": email}] if email else []),
-    }
-    worker = await db.workers.find_one(query, {"_id": 0})
+    base_query = {"org_id": org_id, "deleted_at": None}
+
+    async def unique_worker(
+        query: dict, case_insensitive: bool = False,
+    ) -> tuple[Optional[dict], bool]:
+        cursor = db.workers.find({**base_query, **query}, {"_id": 0})
+        if case_insensitive:
+            cursor = cursor.collation({"locale": "en", "strength": 2})
+        rows = await cursor.to_list(2)
+        if len(rows) == 1:
+            return rows[0], False
+        return None, len(rows) > 1
+
+    # Preview IDs are minted by the server and must never fall back to the
+    # real admin's identity if the selected worker has since been deleted.
+    preview_worker_id = user.get("preview_worker_id")
+    if preview_worker_id:
+        worker = await db.workers.find_one(
+            {**base_query, "id": preview_worker_id}, {"_id": 0},
+        )
+    else:
+        worker = None
+        explicit_worker_id = user.get("worker_id")
+        if explicit_worker_id:
+            candidate = await db.workers.find_one(
+                {**base_query, "id": explicit_worker_id}, {"_id": 0},
+            )
+            if candidate:
+                owner_id = candidate.get("user_id")
+                if owner_id and owner_id != user.get("id"):
+                    return {"worker": None, "certifications": [], "clients": []}
+                worker = candidate
+
+        if not worker:
+            worker, ambiguous = await unique_worker({"user_id": user["id"]})
+            if ambiguous:
+                return {"worker": None, "certifications": [], "clients": []}
+
+        if not worker:
+            simpro_employee_id = user.get("simpro_employee_id")
+            if simpro_employee_id not in (None, ""):
+                simpro_ids = [str(simpro_employee_id)]
+                try:
+                    numeric_id = int(simpro_employee_id)
+                    if numeric_id not in simpro_ids:
+                        simpro_ids.append(numeric_id)
+                except (TypeError, ValueError):
+                    pass
+                worker, ambiguous = await unique_worker({
+                    "$or": [
+                        {"simpro_employee_id": {"$in": simpro_ids}},
+                        {"simpro_id": {"$in": simpro_ids}},
+                    ],
+                })
+                if ambiguous:
+                    return {"worker": None, "certifications": [], "clients": []}
+                if worker and worker.get("user_id") not in (None, "", user.get("id")):
+                    return {"worker": None, "certifications": [], "clients": []}
+
+        if not worker:
+            email = (user.get("email") or "").strip()
+            if email:
+                worker, ambiguous = await unique_worker({"email": email}, case_insensitive=True)
+                if ambiguous:
+                    return {"worker": None, "certifications": [], "clients": []}
+                if worker and worker.get("user_id") not in (None, "", user.get("id")):
+                    return {"worker": None, "certifications": [], "clients": []}
+
     if not worker:
         return {"worker": None, "certifications": [], "clients": []}
 
