@@ -92,7 +92,7 @@ ALLOWED_CATEGORIES = {"incident", "inspection", "toolbox", "near_miss", "general
                       "swms",
                       # v58.13.132p3n — SSRA (Site Specific Risk Assessment).
                       "ssra"}
-ALLOWED_FIELD_TYPES = {"text", "textarea", "date", "number", "select", "radio",
+ALLOWED_FIELD_TYPES = {"text", "textarea", "date", "number", "select", "multiselect", "radio",
                        "photo", "signature", "gps", "vehicle_navixy", "asset_scan",
                        "worker_picker", "job_picker", "site_picker", "customer_picker",
                        # v160.0.12 — Heavy Equipment Pre-Op enhancement
@@ -1246,6 +1246,11 @@ def _submission_status(template_fields: list, fields: list) -> str:
             continue
         sf = by_id.get(tf["id"]) or {}
         v = sf.get("value")
+        if tf.get("type") == "multiselect":
+            if not isinstance(v, list) or not any(
+                isinstance(option, str) and option.strip() for option in v
+            ):
+                return "draft"
         if tf.get("type") in {"photo", "signature", "gps"}:
             if not v:
                 return "draft"
