@@ -37,6 +37,8 @@ import { getStoredUser, isPreviewSession } from '../../../src/services/auth';
 import PhotoCapture from '../../../src/components/PhotoCapture';
 import SignatureField from '../../../src/components/SignatureField';
 import ComplianceQuestion from '../../../src/components/forms/ComplianceQuestion';
+import MultiSelectField from '../../../src/components/forms/MultiSelectField';
+import { formatMultiSelectValue } from '../../../src/components/forms/multiSelect';
 import {
   WorkerPicker, VehicleNavixyPicker, CustomerPicker,
   SitePicker, JobPicker, AssetScanPicker, ContactPicker,
@@ -766,6 +768,13 @@ function ReviewField({ field, value }: { field: FormField; value: unknown }) {
       case 'time':
         return { text: String(value), empty: false };
 
+      case 'multiselect': {
+        const selected = formatMultiSelectValue(value);
+        return selected
+          ? { text: selected, empty: false }
+          : { text: '—', empty: true };
+      }
+
       case 'select':
       case 'radio':
         return { text: String(value), empty: false, isPill: true };
@@ -1157,6 +1166,16 @@ function FieldRenderer({
         <TimePickerField fieldId={field.id} value={value as string} onChange={onChange} />
       )}
 
+      {field.type === 'multiselect' && (
+        <MultiSelectField
+          fieldId={field.id}
+          options={field.options || []}
+          value={value}
+          onChange={(next) => effectiveOnChange(next)}
+          locked={locked}
+        />
+      )}
+
       {(field.type === 'select' || field.type === 'radio') && (
         <View style={s.optionsWrap} pointerEvents={locked ? 'none' : 'auto'}>
           {(field.options || []).map((opt) => {
@@ -1256,7 +1275,7 @@ function FieldRenderer({
         </View>
       )}
 
-      {!['text', 'textarea', 'number', 'date', 'time', 'select', 'radio', 'photo', 'signature', 'gps', 'compliance',
+      {!['text', 'textarea', 'number', 'date', 'time', 'select', 'multiselect', 'radio', 'photo', 'signature', 'gps', 'compliance',
           'worker_picker', 'vehicle_navixy', 'company_selector', 'customer_picker', 'site_picker', 'job_picker', 'asset_scan', 'contact_picker',
         ].includes(field.type) && (
         <View style={s.unsupported}>
