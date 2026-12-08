@@ -270,6 +270,45 @@ def _serialise_file(doc: dict) -> dict:
     }
 
 
+async def _add_worker_certification_expiries(files: list, org_id: str) -> list:
+    """Expose linked worker-certification dates without changing file records."""
+    worker_by_file = {
+        doc["id"]: doc.get("worker_id")
+        for doc in files
+        if doc.get("uploaded_via") == "worker_certification"
+        and doc.get("id") and doc.get("worker_id")
+    }
+    if not worker_by_file:
+        return files
+
+    cursor = db.worker_certifications.find(
+        {
+            "org_id": org_id,
+            "deleted_at": None,
+            "doc_file_id": {"$in": list(worker_by_file)},
+        },
+        {"_id": 0, "doc_file_id": 1, "worker_id": 1, "expiry_date": 1},
+    )
+    certifications = await cursor.to_list(None)
+    expiries_by_file: dict = {}
+    for cert in certifications:
+        file_id = cert.get("doc_file_id")
+        worker_id = cert.get("worker_id")
+        expiry = cert.get("expiry_date")
+        if (worker_by_file.get(file_id) == worker_id and expiry):
+            expiries_by_file.setdefault(file_id, []).append(expiry)
+
+    enriched: list = []
+    for doc in files:
+        item = dict(doc)
+        if not item.get("expiry_date"):
+            linked_expiries = expiries_by_file.get(item.get("id"), [])
+            if linked_expiries:
+                item["expiry_date"] = min(linked_expiries)
+        enriched.append(item)
+    return enriched
+
+
 async def _seed_default_folders(org_id: str, created_by: str) -> None:
     has_any = await db.doc_folders.find_one(
         {"org_id": org_id, "deleted_at": None}, {"_id": 1}
@@ -1186,6 +1225,7 @@ async def list_files(folder_id: str, user: dict = Depends(get_current_user)):
     for f in files:
         if await category_visible(user, f.get("category_id"), f.get("subject_worker_id")):
             visible.append(f)
+    visible = await _add_worker_certification_expiries(visible, user["org_id"])
     return [_serialise_file(f) for f in visible]
 
 
@@ -1989,6 +2029,7 @@ async def search(
     cursor = db.doc_files.find(query, {"_id": 0}).sort(
         [("uploaded_at", -1)]).limit(60)
     files = await cursor.to_list(60)
+    files = await _add_worker_certification_expiries(files, org_id)
 
     # Attach folder name + path for context.
     folder_ids = list({f["folder_id"] for f in files})
