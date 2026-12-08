@@ -2,12 +2,12 @@
  * My Certifications list — v58.13.132dc
  * Restored from archive, preview-mode aware.
  */
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import { Colors } from '../../src/theme/colors';
@@ -27,13 +27,19 @@ export default function CertificationsListScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['worker-profile'],
     queryFn: fetchWorkerProfile,
     staleTime: 60_000,
   });
 
-  const certs = data?.certifications || [];
+  useFocusEffect(
+    useCallback(() => {
+      void refetch();
+    }, [refetch]),
+  );
+
+  const certs = data?.certifications ?? [];
 
   return (
     <View testID="certs-list-screen" style={[s.container, { paddingTop: insets.top }]}>
@@ -49,6 +55,22 @@ export default function CertificationsListScreen() {
 
       {isLoading ? (
         <View style={s.center}><ActivityIndicator size="large" color={Colors.orange} /></View>
+      ) : isError && !data ? (
+        <View style={s.center} testID="certs-error-state">
+          <Ionicons name="cloud-offline-outline" size={40} color={Colors.error} />
+          <Text style={s.stateTitle}>Could not load certifications</Text>
+          <Text style={s.stateText}>{error?.message || 'Check your connection and try again.'}</Text>
+          <TouchableOpacity testID="certs-retry-btn" style={s.retryBtn} onPress={() => void refetch()}>
+            <Ionicons name="refresh" size={16} color={Colors.white} />
+            <Text style={s.retryText}>Try again</Text>
+          </TouchableOpacity>
+        </View>
+      ) : !data?.worker ? (
+        <View style={s.center} testID="certs-unlinked-state">
+          <Ionicons name="person-outline" size={40} color={Colors.textTertiary} />
+          <Text style={s.stateTitle}>Worker profile not linked</Text>
+          <Text style={s.stateText}>Ask your administrator to link your account to a worker profile.</Text>
+        </View>
       ) : certs.length === 0 ? (
         <View style={s.center}>
           <Ionicons name="ribbon-outline" size={40} color={Colors.textTertiary} />
@@ -90,6 +112,13 @@ const s = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   scroll: { paddingBottom: 40 },
   emptyText: { fontSize: 15, color: Colors.textTertiary },
+  stateTitle: { fontSize: 16, fontWeight: '700', color: Colors.ink, textAlign: 'center' },
+  stateText: { fontSize: 13, color: Colors.textTertiary, textAlign: 'center', paddingHorizontal: 32 },
+  retryBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: Colors.navy, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 10,
+  },
+  retryText: { fontSize: 13, fontWeight: '600', color: Colors.white },
 
   header: {
     flexDirection: 'row', alignItems: 'center',
