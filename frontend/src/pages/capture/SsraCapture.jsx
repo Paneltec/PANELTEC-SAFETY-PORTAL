@@ -6,11 +6,8 @@
 // specifically for SSRA-shape submissions so admins can list, upload
 // and view them without wading through the sibling reference tabs.
 //
-// Data source: `/api/risk-assessments` (same endpoint as the parent
-// Risk Assessments page). Client-side filter to submissions whose
-// `template_name_snapshot` matches /SSRA/i so we don't need a new
-// backend query — future ships can add a server-side `?kind=ssra`
-// param if the client-side filter proves expensive at scale.
+// Data source: `/api/risk-assessments/ssra`, which includes SSRA-routed
+// mobile submissions plus recognizable historical SSRA names.
 //
 // Upload PDF: reuses the existing `PdfImportModal` (POST /api/imports/pdf).
 // The `_FILENAME_MATCHERS` list in imports.py already covers Drain
@@ -22,7 +19,7 @@
 // View original document: shows a "View original" link on any card
 // carrying `imported_from_pdf` — opens the shared file preview modal
 // via `filesUrl`. Records without an imported source hide the link.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Upload, FileText } from 'lucide-react';
 import { toast } from 'sonner';
@@ -44,13 +41,6 @@ function loadUser() {
   catch { return null; }
 }
 
-// v58.13.132hz — Client-side SSRA classifier. Matches:
-//   · "SSRA" substring in the template name (case-insensitive)
-//   · Known SSRA-family template names (from live form_templates grep)
-// Kept as a function so the pytest source-pin can grep for the
-// regex and confirm the same shape ships across releases.
-const SSRA_RE = /ssra|site[\s_-]*specific[\s_-]*risk/i;
-
 export default function SsraCapture() {
   const [items, setItems] = useState([]);
   const [totalCount, setTotalCount] = useState(null);
@@ -64,7 +54,7 @@ export default function SsraCapture() {
   const load = React.useCallback(async (includeArchived, offset = 0, size = 5000, append = false) => {
     setLoading(true);
     try {
-      const r = await api.get('/risk-assessments', {
+      const r = await api.get('/risk-assessments/ssra', {
         params: { include_archived: includeArchived, limit: size, offset },
       });
       const rows = r.data || [];
@@ -85,9 +75,7 @@ export default function SsraCapture() {
     load(showArchived, 0, pageSize, false);
   }, [showArchived, pageSize, load]);
 
-  const ssraItems = useMemo(() => (
-    items.filter((r) => SSRA_RE.test(r.template_name_snapshot || ''))
-  ), [items]);
+  const ssraItems = items;
 
   // Toolbar-filtered subset (search + status chips).
   const [filtered, setFiltered] = useState([]);
@@ -125,7 +113,7 @@ export default function SsraCapture() {
         <div className="mt-1 flex items-center gap-2">
           <TotalCountChip
             showing={filtered.length}
-            total={ssraItems.length}
+            total={totalCount ?? ssraItems.length}
             testid="capture-ssra-total-count-chip"
           />
           {isAdmin && (

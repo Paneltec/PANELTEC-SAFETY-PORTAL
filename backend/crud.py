@@ -97,7 +97,8 @@ def _strip(doc: dict) -> dict:
 def build_router(prefix: str, collection: str, model: Type[BaseModel], resource: str,
                  module_id: Optional[str] = None,
                  mirror_categories: Optional[list[str]] = None,
-                 exclude_name_regex: Optional[str] = None) -> APIRouter:
+                 exclude_name_regex: Optional[str] = None,
+                 ssra_enabled: bool = False) -> APIRouter:
     # v160.0.9 — router-level `require_module()` gate. When `module_id`
     # is set, every route on this router is subject to the mobile
     # module toggle for the caller's role. Web callers bypass (no
@@ -512,6 +513,140 @@ def build_router(prefix: str, collection: str, model: Type[BaseModel], resource:
             total_count = len(encoded)
         return encoded, arch_count, total_count
 
+    if ssra_enabled:
+        @r.get("/ssra")
+        async def list_ssra_items(
+            response: Response,
+            workspace_id: Optional[str] = Query(None),
+            include_archived: bool = Query(False),
+            scope: Optional[str] = Query(None),
+            limit: int = Query(5000, ge=1, le=5000),
+            offset: int = Query(0, ge=0),
+            user: dict = Depends(require_permission(resource, "view")),
+        ):
+            try:
+                name_regex = _SSRA_NAME_REGEX
+                native_q = _scoped(user, workspace_id)
+                native_q["$and"] = [{"$or": [
+                    {"title": {"$regex": name_regex, "$options": "i"}},
+                    {"name": {"$regex": name_regex, "$options": "i"}},
+                    {"template_name_snapshot": {
+                        "$regex": name_regex, "$options": "i"}},
+                ]}]
+
+                own_only = await resolve_team_scope(user, resource, scope)
+                if own_only is not None:
+                    native_q["created_by"] = own_only
+                if not include_archived:
+                    native_q["archived_at"] = None
+
+                matching_templates = await db.form_templates.find(
+                    {"org_id": user["org_id"], "deleted_at": None,
+                     "name": {"$regex": name_regex, "$options": "i"}},
+                    {"_id": 0, "id": 1},
+                ).to_list(None)
+                ssra_template_ids = [t["id"] for t in matching_templates if t.get("id")]
+                mirror_match = [
+                    {"template_category_snapshot": "ssra"},
+                    {"template_name_snapshot": {
+                        "$regex": name_regex, "$options": "i"}},
+                ]
+                if ssra_template_ids:
+                    mirror_match.append({"template_id": {"$in": ssra_template_ids}})
+                mirror_q: Dict[str, Any] = {
+                    "org_id": user["org_id"], "deleted_at": None,
+                    "$and": [{"$or": mirror_match}],
+                }
+                if not include_archived:
+                    mirror_q["archived_at"] = None
+                if workspace_id:
+                    mirror_q["workspace_id"] = workspace_id
+                if own_only is not None:
+                    mirror_q["$and"].append({"$or": [
+                        {"created_by": own_only}, {"submitted_by": own_only},
+                    ]})
+
+                native_rows = await db[collection].find(
+                    native_q, {"_id": 0},
+                ).sort("created_at", -1).to_list(None)
+                mirror_rows = await db.form_submissions.find(
+                    mirror_q, {"_id": 0},
+                ).sort("submitted_at", -1).to_list(None)
+                for row in mirror_rows:
+                    _slim_mirror_metadata(row)
+
+                source_ids = {
+                    row.get("source_form_submission_id") for row in native_rows
+                    if row.get("source_form_submission_id")
+                }
+                mirror_rows = [row for row in mirror_rows if row.get("id") not in source_ids]
+
+                missing_template_ids = {
+                    row.get("template_id") for row in mirror_rows
+                    if not row.get("template_name_snapshot") and row.get("template_id")
+                }
+                template_names = {}
+                if missing_template_ids:
+                    templates = await db.form_templates.find(
+                        {"id": {"$in": list(missing_template_ids)}},
+                        {"_id": 0, "id": 1, "name": 1},
+                    ).to_list(None)
+                    template_names = {t["id"]: t.get("name") for t in templates}
+
+                for row in mirror_rows:
+                    if not row.get("template_name_snapshot"):
+                        row["template_name_snapshot"] = (
+                            template_names.get(row.get("template_id")) or "Deleted template"
+                        )
+                    submitted_at = row.get("submitted_at") or ""
+                    row.setdefault("created_at", submitted_at)
+                    row.setdefault("created_by", row.get("submitted_by"))
+                    row.setdefault("status", "submitted")
+                    row.setdefault("date", submitted_at[:10] if submitted_at else "")
+                    template_name = row.get("template_name_snapshot") or "Form submission"
+                    row.setdefault("title", template_name)
+                    row.setdefault("template_name", template_name)
+                    row["source"] = "form_submission"
+
+                all_rows = native_rows + mirror_rows
+
+                def _ssra_sort_key(row):
+                    value = row.get("created_at") or row.get("submitted_at") or ""
+                    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+                all_rows.sort(key=_ssra_sort_key, reverse=True)
+                total_count = len(all_rows)
+                docs = _safe_encode_list(
+                    all_rows[offset:offset + limit], route_hint=f"/{prefix}/ssra",
+                )
+
+                native_arch_q = {**native_q, "archived_at": {"$ne": None}}
+                mirror_arch_q = {
+                    **mirror_q,
+                    "$and": list(mirror_q["$and"]),
+                    "archived_at": {"$ne": None},
+                }
+                archived_count = await db[collection].count_documents(native_arch_q)
+                archived_count += await db.form_submissions.count_documents(mirror_arch_q)
+                response.headers["X-Total-Count"] = str(total_count)
+                response.headers["X-Archived-Count"] = str(archived_count)
+                response.headers["Access-Control-Expose-Headers"] = (
+                    "X-Total-Count, X-Archived-Count")
+                return docs
+            except HTTPException:
+                raise
+            except Exception as e:  # noqa: BLE001
+                logger.exception(
+                    "list_ssra_items crashed on /%s/ssra (user=%s org=%s): %s: %s",
+                    prefix, user.get("id"), user.get("org_id"), type(e).__name__, e,
+                )
+                raise HTTPException(
+                    status_code=500,
+                    detail={"ok": False, "error": "list_ssra_items_failed",
+                            "resource": resource,
+                            "message": "Server error while building the SSRA list."},
+                )
+
     @r.get("/{item_id}")
     async def get_item(item_id: str, user: dict = Depends(require_permission(resource, "view"))):
         doc = await db[collection].find_one(
@@ -625,10 +760,29 @@ def build_router(prefix: str, collection: str, model: Type[BaseModel], resource:
         )
         if native is not None:
             return collection, native
-        if mirror_categories:
+        if mirror_categories or ssra_enabled:
+            mirror_match = []
+            if mirror_categories:
+                mirror_match.append({
+                    "template_category_snapshot": {"$in": mirror_categories},
+                })
+            if ssra_enabled:
+                name_regex = _SSRA_NAME_REGEX
+                mirror_match.extend([
+                    {"template_category_snapshot": "ssra"},
+                    {"template_name_snapshot": {
+                        "$regex": name_regex, "$options": "i"}},
+                ])
+                matching_templates = await db.form_templates.find(
+                    {"org_id": org_id, "deleted_at": None,
+                     "name": {"$regex": name_regex, "$options": "i"}},
+                    {"_id": 0, "id": 1},
+                ).to_list(None)
+                template_ids = [t["id"] for t in matching_templates if t.get("id")]
+                if template_ids:
+                    mirror_match.append({"template_id": {"$in": template_ids}})
             mirror = await db.form_submissions.find_one(
-                {"id": item_id, "org_id": org_id,
-                 "template_category_snapshot": {"$in": mirror_categories}},
+                {"id": item_id, "org_id": org_id, "$or": mirror_match},
                 {"_id": 0, "id": 1, "archived_at": 1, "archive_batch_id": 1},
             )
             if mirror is not None:
@@ -898,11 +1052,13 @@ inspections_router = build_router("inspections", "inspections",         Inspecti
 # they don't leak into the generic Risk Assessments tab. SSRAs live
 # on their own tab (see `bulk_import_template_inference.py`).
 _SSRA_EXCLUDE_REGEX = r"\bssra\b|site\s*specific\s*risk"
+_SSRA_NAME_REGEX = r"ssra|site[\s_-]*specific[\s_-]*risk"
 risk_assessments_router = build_router(
     "risk-assessments", "risk_assessments", RiskAssessmentIn,
     "risk_assessments", "risk_assessment",
     mirror_categories=["risk_assessment"],
     exclude_name_regex=_SSRA_EXCLUDE_REGEX,
+    ssra_enabled=True,
 )
 
 
