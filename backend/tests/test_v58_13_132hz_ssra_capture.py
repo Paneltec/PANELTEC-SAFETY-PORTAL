@@ -1,9 +1,8 @@
 """v58.13.132hz — Dedicated SSRA capture surface under Capture.
 
-Locks the frontend source contract (backend unchanged — reuses
-`/api/risk-assessments`):
+Locks the frontend source contract for the dedicated SSRA list:
     · `frontend/src/pages/capture/SsraCapture.jsx` exists with the
-      right testids, filter regex, and PdfImportModal wire-up.
+      right testids, server-filtered endpoint, and PdfImportModal wire-up.
     · `App.js` mounts the `capture/ssra` route.
     · `AppShell.jsx` sidebar carries the `nav-capture-ssra` entry
       under the Capture section.
@@ -38,11 +37,10 @@ def test_ssra_capture_page_exists():
     assert 'data-testid="capture-ssra-upload-pdf-btn"' in src
     assert "import PdfImportModal" in src
     assert "<PdfImportModal" in src
-    # SSRA classifier regex present.
-    assert "SSRA_RE" in src
-    assert "/ssra|site" in src
-    # Data source is the shared risk-assessments endpoint.
-    assert "api.get('/risk-assessments'" in src
+    # Data source and totals are server-filtered for SSRA.
+    assert "api.get('/risk-assessments/ssra'" in src
+    assert "total={totalCount ?? ssraItems.length}" in src
+    assert "SSRA_RE" not in src
     # "View original document" — source-doc affordance.
     assert 'capture-ssra-original-doc-' in src
     assert "imported_from_pdf" in src
@@ -75,7 +73,7 @@ def test_version_pin_v132hz():
     assert "CACHE_VERSION = 'paneltec-v160.3.9.58.13.132hz'" in sw
 
 
-# ── Regex behaviour ───────────────────────────────────────────────
+# ── Historical SSRA name matching ─────────────────────────────────
 
 @pytest.mark.parametrize("name, expected", [
     ("Drain Cleaning SSRA", True),
@@ -88,10 +86,7 @@ def test_version_pin_v132hz():
     ("Incident Report", False),
 ])
 def test_ssra_classifier_regex_matches_expected(name, expected):
-    """v58.13.132hz — Client-side classifier: template names must
-    match /ssra|site[\\s_-]*specific[\\s_-]*risk/i. TTM registers
-    (canonical `risk_assessment` category) must NOT be classified
-    as SSRA so the /capture/ssra list stays focused."""
+    """SSRA name matching keeps TTM registers out of the dedicated list."""
     pat = re.compile(r"ssra|site[\s_-]*specific[\s_-]*risk", re.I)
     got = bool(pat.search(name))
     assert got == expected, f"{name!r}: got {got}, expected {expected}"
